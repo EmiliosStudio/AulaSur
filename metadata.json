@@ -1,0 +1,6 @@
+{
+  "name": "AulaSur · Moodle Centros Málaga",
+  "description": "Plataforma educativa virtual inspirada en Moodle Centros Málaga con gestión de usuarios, aulas, tareas, cuestionarios autocalificables y sincronización en tiempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

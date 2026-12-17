@@ -1,0 +1,327 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified()
+        && request.auth.token.email == 'emiliojosearjonaortigosa@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isEmailVerified()
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isEmailVerified() && (
+        isAdmin()
+        || isWorkspaceOwner(workspaceId)
+        || exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid))
+      );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['name', 'ownerId', 'ownerEmail', 'joinCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'ownerId', 'ownerEmail', 'joinCode', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isValidId(data.ownerId)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
+        && data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 40 && data.joinCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'joinCode', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'joinCode', 'joinedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['owner', 'member']
+        && data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 40 && data.joinCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidMoodleUser(data) {
+      return data.keys().hasAll(['id', 'username', 'password', 'fullName', 'role', 'enrolledCourseIds', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'username', 'password', 'fullName', 'email', 'role', 'groupLabel', 'enrolledCourseIds', 'authorId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 64
+        && data.password is string && data.password.size() >= 4 && data.password.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('groupLabel' in data) || (data.groupLabel is string && data.groupLabel.size() <= 64))
+        && data.role in ['admin', 'teacher', 'student']
+        && data.enrolledCourseIds is list && data.enrolledCourseIds.size() <= 50
+        && (data.enrolledCourseIds.size() == 0 || data.enrolledCourseIds[0] is string)
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll(['id', 'shortName', 'title', 'category', 'bannerKey', 'teacherUsername', 'sections', 'visible', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'shortName', 'title', 'category', 'description', 'bannerKey', 'teacherUsername', 'sections', 'visible', 'authorId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 40
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1200))
+        && data.bannerKey in ['mates', 'lengua', 'tecnologia', 'general']
+        && data.teacherUsername is string && data.teacherUsername.size() >= 2 && data.teacherUsername.size() <= 64
+        && data.sections is list && data.sections.size() <= 20
+        && (data.sections.size() == 0 || data.sections[0] is string)
+        && data.visible is bool
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['id', 'courseId', 'sectionIndex', 'type', 'title', 'maxScore', 'questions', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'courseId', 'sectionIndex', 'type', 'title', 'instructions', 'dueDate', 'maxScore', 'timeLimitMinutes', 'questions', 'resourceUrl', 'authorId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.courseId)
+        && data.sectionIndex is number && data.sectionIndex >= 0 && data.sectionIndex <= 20
+        && data.type in ['tarea', 'cuestionario', 'recurso', 'foro']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 4000))
+        && (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 40))
+        && (!('resourceUrl' in data) || (data.resourceUrl is string && data.resourceUrl.size() <= 500))
+        && (!('timeLimitMinutes' in data) || (data.timeLimitMinutes is number && data.timeLimitMinutes >= 0 && data.timeLimitMinutes <= 240))
+        && data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 1000
+        && data.questions is list && data.questions.size() <= 40
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['id', 'activityId', 'courseId', 'studentUsername', 'studentFullName', 'quizAnswers', 'maxScore', 'status', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'activityId', 'courseId', 'studentUsername', 'studentFullName', 'textResponse', 'attachmentName', 'quizAnswers', 'score', 'maxScore', 'status', 'feedback', 'authorId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.activityId)
+        && isValidId(data.courseId)
+        && data.studentUsername is string && data.studentUsername.size() >= 2 && data.studentUsername.size() <= 64
+        && data.studentFullName is string && data.studentFullName.size() >= 2 && data.studentFullName.size() <= 120
+        && (!('textResponse' in data) || (data.textResponse is string && data.textResponse.size() <= 4000))
+        && (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 200))
+        && (!('feedback' in data) || (data.feedback is string && data.feedback.size() <= 1000))
+        && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 1000))
+        && data.quizAnswers is list && data.quizAnswers.size() <= 40
+        && data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 1000
+        && data.status in ['submitted', 'graded']
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['id', 'channel', 'senderUsername', 'senderFullName', 'subject', 'body', 'authorId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'channel', 'courseId', 'senderUsername', 'senderFullName', 'recipientUsername', 'subject', 'body', 'authorId', 'createdAt'])
+        && isValidId(data.id)
+        && data.channel in ['announcement', 'direct']
+        && (!('courseId' in data) || (data.courseId is string && data.courseId.size() <= 128))
+        && data.senderUsername is string && data.senderUsername.size() >= 2 && data.senderUsername.size() <= 64
+        && data.senderFullName is string && data.senderFullName.size() >= 2 && data.senderFullName.size() <= 120
+        && (!('recipientUsername' in data) || (data.recipientUsername is string && data.recipientUsername.size() <= 64))
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /workspaces/{workspaceId} {
+      allow get: if isEmailVerified() && isValidId(workspaceId) && (isWorkspaceMember(workspaceId) || existing().ownerId == request.auth.uid);
+      allow list: if isEmailVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isEmailVerified()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().ownerEmail == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isEmailVerified()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && (isAdmin() || existing().ownerId == request.auth.uid)
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'joinCode', 'updatedAt']);
+      allow delete: if isEmailVerified() && isValidId(workspaceId) && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      match /members/{memberId} {
+        allow get: if isEmailVerified() && isValidId(workspaceId) && isValidId(memberId)
+          && (memberId == request.auth.uid || isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isEmailVerified() && (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow create: if isEmailVerified()
+          && isValidId(workspaceId)
+          && isValidId(memberId)
+          && memberId == request.auth.uid
+          && isValidWorkspaceMember(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().email == request.auth.token.email
+          && incoming().joinedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && incoming().joinCode == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.joinCode
+          && (
+            (incoming().role == 'member')
+            || (incoming().role == 'owner' && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid)
+          );
+        allow update: if isEmailVerified()
+          && isValidId(workspaceId)
+          && isValidId(memberId)
+          && isValidWorkspaceMember(incoming())
+          && (isAdmin() || isWorkspaceOwner(workspaceId))
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'joinCode']);
+        allow delete: if isEmailVerified() && isValidId(workspaceId) && isValidId(memberId)
+          && (memberId == request.auth.uid || isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      match /users/{moodleUserId} {
+        allow get: if isValidId(workspaceId) && isValidId(moodleUserId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId)
+          && isValidId(moodleUserId)
+          && isValidMoodleUser(incoming())
+          && incoming().id == moodleUserId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId)
+          && isValidId(moodleUserId)
+          && isValidMoodleUser(incoming())
+          && isWorkspaceMember(workspaceId)
+          && incoming().id == existing().id
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'password', 'fullName', 'email', 'role', 'groupLabel', 'enrolledCourseIds', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(moodleUserId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /courses/{courseId} {
+        allow get: if isValidId(workspaceId) && isValidId(courseId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId)
+          && isValidId(courseId)
+          && isValidCourse(incoming())
+          && incoming().id == courseId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId)
+          && isValidId(courseId)
+          && isValidCourse(incoming())
+          && isWorkspaceMember(workspaceId)
+          && incoming().id == existing().id
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['shortName', 'title', 'category', 'description', 'bannerKey', 'teacherUsername', 'sections', 'visible', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(courseId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /activities/{activityId} {
+        allow get: if isValidId(workspaceId) && isValidId(activityId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId)
+          && isValidId(activityId)
+          && isValidActivity(incoming())
+          && incoming().id == activityId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/courses/$(incoming().courseId))
+          && isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId)
+          && isValidId(activityId)
+          && isValidActivity(incoming())
+          && isWorkspaceMember(workspaceId)
+          && incoming().id == existing().id
+          && incoming().courseId == existing().courseId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['sectionIndex', 'type', 'title', 'instructions', 'dueDate', 'maxScore', 'timeLimitMinutes', 'questions', 'resourceUrl', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(activityId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /submissions/{submissionId} {
+        allow get: if isValidId(workspaceId) && isValidId(submissionId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming())
+          && incoming().id == submissionId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/activities/$(incoming().activityId))
+          && isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming())
+          && isWorkspaceMember(workspaceId)
+          && incoming().id == existing().id
+          && incoming().activityId == existing().activityId
+          && incoming().courseId == existing().courseId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (existing().status == 'submitted' && incoming().diff(existing()).affectedKeys().hasOnly(['textResponse', 'attachmentName', 'quizAnswers', 'score', 'status', 'feedback', 'updatedAt']))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(submissionId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(workspaceId) && isValidId(messageId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId)
+          && isValidId(messageId)
+          && isValidMessage(incoming())
+          && incoming().id == messageId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(messageId) && isWorkspaceMember(workspaceId);
+      }
+    }
+  }
+}
